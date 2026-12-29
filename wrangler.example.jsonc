@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "emmtec-travel",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-29",
+  "assets": {
+    "directory": "./",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "emmtec-prod",
+      "database_id": "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+    }
+  ],
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "REPLACE_WITH_ACCESS_TEAM_DOMAIN",
+    "ACCESS_AUD": "REPLACE_WITH_ACCESS_APPLICATION_AUD_TAG",
+    "ADMIN_EMAILS": "REPLACE_WITH_APPROVED_ADMIN_EMAIL",
+    "PUBLIC_SITE_ORIGIN": "https://YOUR_PUBLIC_EMMTEC_DOMAIN"
+  }
+}
