@@ -1,91 +1,79 @@
 # EMMTEC platform architecture
 
-## 1. Current phase
+## Objective and current status
 
-The current website is a static review build. It captures study-search preferences and flight requests and hands them to the visitor's email application. It does not currently query university databases, airline inventory, payment services or a booking system.
+The current public-facing site is a static review build. It captures study-search preferences and flight requests and hands them to the visitor's email application. It does not query live university catalogues, airline inventory, payment services or a booking system.
 
-This is intentional: live data and money movement must not be simulated.
+This milestone adds the first secure backend source, a D1 schema and a protected admin dashboard interface. It does not create Cloudflare resources or enable public database submissions until the deployment prerequisites below are completed.
 
-## 2. Recommended target architecture
+## Initial architecture
 
-- Web frontend: existing responsive HTML/CSS/JavaScript site, hosted on Cloudflare.
-- Application API: Cloudflare Workers.
-- Database: Cloudflare D1 for initial relational records, or managed PostgreSQL if operational requirements outgrow D1.
-- Authentication: managed authentication with role-based access for customers and EMMTEC staff.
-- File storage: Cloudflare R2 only if secure document uploads become necessary; do not collect passports or sensitive documents until access controls, retention and privacy procedures are approved.
-- Airline integration: an approved flight API plus a ticketing consolidator/issuer authorised to support EMMTEC's Nigerian business.
-- Payments: a Nigerian merchant account with written approval for travel/airline transactions, customer-facing markups and the chosen settlement flow.
-- Notifications: transactional email provider with delivery logs and opt-in/consent controls.
+- **Public website:** existing responsive HTML, CSS and JavaScript pages.
+- **Application API:** Cloudflare Worker in `worker/index.js`.
+- **Database:** Cloudflare D1 using `db/schema.sql`.
+- **Admin interface:** `admin.html` and `assets/js/admin.js`.
+- **Admin identity:** Cloudflare Access protects `/admin.html` and `/api/admin/*`; Worker independently validates Access JWT signature, issuer, audience, expiry and explicit administrator email allowlist.
+- **Future airline integration:** an approved airline distribution provider plus a ticketing consolidator/issuer authorised to support EMMTEC's Nigerian business.
+- **Future payments:** a Nigerian merchant payment provider with written approval for travel/airline transactions, the proposed service fee and settlement flow.
 
-## 3. Suggested API boundaries
+## API endpoints in the initial Worker
 
-All provider credentials must be stored as Worker secrets or in the provider's approved secret manager. Never place credentials in browser JavaScript or public GitHub files.
+| Method | Path | Purpose | Access |
+|---|---|---|---|
+| GET | `/api/health` | Service status and disabled-feature flags | Public |
+| POST | `/api/enquiries` | Store a validated enquiry | Public, once D1 is configured |
+| GET | `/api/admin/summary` | Dashboard totals | Cloudflare Access + email allowlist |
+| GET | `/api/admin/enquiries` | List/filter enquiries | Cloudflare Access + email allowlist |
+| PATCH | `/api/admin/enquiries/:id/status` | Update enquiry status | Cloudflare Access + email allowlist |
 
-### Study opportunities
-- GET /api/study/opportunities — search the approved university/programme catalogue.
-- GET /api/study/opportunities/:id — retrieve one opportunity and its official source metadata.
-- POST /api/study/enquiries — create a customer enquiry for a selected university, programme or scholarship.
+The public enquiry endpoint validates fields and includes a honeypot field. Before production, add Cloudflare rate-limiting/WAF rules and consider Turnstile. The existing public contact form remains an email hand-off until the Worker and D1 binding are deployed and tested.
 
-Each opportunity should include provider/source, official URL, country, institution, programme, qualification level, eligibility summary, funding type, application deadline (if supplied), last-verified timestamp and a clear status. Do not present an expired or unverified scholarship as open.
+## Database
 
-### Flights
-- POST /api/flights/search — search live inventory through the approved airline partner.
-- POST /api/flights/price — reprice and revalidate the selected itinerary before checkout.
-- POST /api/bookings/hold — create a temporary hold only if the partner supports it.
-- POST /api/payments/checkout — initiate payment only after provider approval and successful fare revalidation.
-- POST /api/webhooks/payments/:provider — verify signed payment webhooks.
-- POST /api/bookings/confirm — confirm booking and ticket issuance through the authorised partner.
-- GET /api/bookings/:reference — retrieve status for the customer/admin.
+- `enquiries`: customer contact details, enquiry category, destination, message and workflow status.
+- `booking_records`: future booking lifecycle and monetary ledger fields. No live booking or payment operation is implemented.
+- `payment_events`: future idempotent payment webhook event log. No payment webhook is implemented.
 
-The frontend must never mark a booking confirmed based only on a browser redirect. Confirmation must come from a verified server-side response from the airline partner and ticket issuance workflow.
+Store monetary values as integer minor units (for example, kobo) and always retain currency. Never store raw card numbers, CVVs, payment credentials or airline-provider secrets.
 
-## 4. Booking state model
+## Deployment prerequisites
 
-Suggested states:
-1. search_requested
-2. offers_returned
-3. offer_selected
-4. fare_revalidated
-5. payment_pending
-6. payment_authorised
-7. booking_pending
-8. ticket_issued
-9. payment_captured
-10. confirmed
+1. Create a Cloudflare D1 database for the intended environment.
+2. Apply `db/schema.sql` to that database.
+3. Copy `wrangler.example.jsonc` to `wrangler.jsonc`, replace the D1 database ID and confirm the Worker name/route.
+4. Configure Worker binding `DB` to the created database.
+5. Configure Worker variables:
+   - `ACCESS_TEAM_DOMAIN`: Cloudflare Access team hostname, without `https://`.
+   - `ACCESS_AUD`: Access application audience tag for the protected admin/API application.
+   - `ADMIN_EMAILS`: comma-separated exact administrator email addresses.
+   - `PUBLIC_SITE_ORIGIN`: exact HTTPS origin of the public website.
+6. Create a Cloudflare Access self-hosted application covering `/admin.html` and `/api/admin/*`. Set an allow policy for named administrators only.
+7. Ensure the Worker is invoked for `/api/*`; static site assets should continue to be served by Cloudflare's assets service.
+8. Add WAF/rate-limit rules for `POST /api/enquiries`.
+9. Test unauthorised admin requests, allowed admin access, form validation, data retention and backup/restore before launch.
 
-Exception states include price_changed, payment_failed, booking_failed, ticketing_failed, refund_pending, refunded and cancelled.
+Do not place secrets in GitHub, HTML, JavaScript bundles or public environment variables. Use Cloudflare Worker secrets for provider credentials. The example configuration deliberately contains a placeholder D1 ID and is not deployable until configured.
 
-If payment succeeds but ticket issuance fails, the backend must trigger the agreed void/refund/reversal process and alert staff. Never leave the customer with a false confirmation.
+## Security and privacy
 
-## 5. Commission and pricing
+- Admin API verifies Cloudflare Access JWT signature using Cloudflare's published signing keys and checks issuer, audience, expiry and explicit email allowlist.
+- The Access application must also protect the admin HTML page itself.
+- Enquiry content is personal data. Publish an updated privacy notice before storing enquiries, restrict access, define retention/deletion periods and use secure backups.
+- Add consent wording appropriate to the final collection purpose and obtain Nigerian privacy/legal review before public launch.
+- Use parameterised SQL and safe DOM text insertion.
+- Do not store payment card data.
+- Configure Cloudflare rate limiting and bot protection before opening public submissions.
 
-The proposed 10% service markup is a commercial setting, not a universal assumption. It must be explicitly approved by the airline partner and payment provider, disclosed to the customer before payment and reflected correctly on receipts.
+## Booking and commission controls
 
-Keep separate ledger entries for airline base fare and taxes; consolidator/booking fees; EMMTEC service fee or markup; payment processing fees; foreign-exchange costs; amount collected; amount settled to the airline/consolidator; refunds, reversals and chargebacks.
+The database reserves separate fields for supplier amount, EMMTEC fee and customer payment amount. The proposed 10% fee is not enabled. Before enabling it:
+- confirm partner permission to apply a markup/service fee;
+- define whether 10% is calculated on base fare, fare plus taxes, or another agreed basis;
+- disclose the fee and total before payment;
+- confirm payment settlement and supplier remittance;
+- reconcile supplier booking references, payment events, ticket status, refunds and chargebacks;
+- never mark a booking ticketed until the provider confirms ticket issuance.
 
-Do not label the entire markup as net profit. Reconcile actual provider costs and settlement statements.
+## Current limitations
 
-## 6. Security and compliance controls
-
-- Keep all API keys and webhook secrets server-side.
-- Verify webhook signatures and make webhook processing idempotent.
-- Use unique booking/payment references and prevent duplicate charges.
-- Reprice before payment and re-check ticketing status after payment.
-- Apply role-based access and audit logs to admin actions.
-- Minimise customer data collection and define retention/deletion procedures.
-- Use HTTPS everywhere; protect forms against abuse and spam.
-- Do not store card numbers or CVV. Use the payment provider's hosted/tokenised checkout.
-- Confirm Nigeria Data Protection Act obligations and relevant NCAA/payment-provider requirements with qualified advisers.
-
-## 7. Implementation sequence
-
-1. Review and test the current enquiry-led frontend.
-2. Confirm business email, legal entity and public contact details.
-3. Obtain written airline partner and payment-provider eligibility decisions.
-4. Build the Worker API, database schema, authentication and admin roles.
-5. Connect and validate the study-opportunity source catalogue.
-6. Integrate flight search and fare revalidation in sandbox.
-7. Complete payment-provider sandbox tests and webhook verification.
-8. Complete ticketing, refund and reconciliation tests with the consolidator.
-9. Conduct security, privacy and operational review.
-10. Enable production transactions only after written approvals and end-to-end acceptance tests.
+This milestone supplies the API source, initial schema and dashboard interface. It does not create a Cloudflare D1 database, configure Cloudflare Access, deploy the Worker, or activate public form storage. Those account-level steps must be completed and tested before the dashboard becomes operational.
