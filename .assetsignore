@@ -1,0 +1,9 @@
+.git/
+.github/
+db/
+docs/
+worker/
+README.md
+wrangler*.jsonc
+.gitignore
+.assetsignore
